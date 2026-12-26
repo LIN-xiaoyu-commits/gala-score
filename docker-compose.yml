@@ -1,0 +1,16 @@
+services:
+  gala:
+    build: .
+    ports:
+      - "${PORT:-8787}:${PORT:-8787}"
+    env_file:
+      - .env
+    environment:
+      NODE_ENV: production
+      DATABASE_PATH: /app/data/gala.db
+    volumes:
+      - gala-data:/app/data
+    restart: unless-stopped
+
+volumes:
+  gala-data:

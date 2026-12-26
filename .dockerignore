@@ -1,0 +1,14 @@
+**/node_modules
+**/dist
+client/dist
+.env
+.env.*
+data
+tests
+docs
+scripts
+.github
+.git
+*.log
+.DS_Store
+Thumbs.db

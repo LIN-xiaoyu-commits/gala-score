@@ -1,0 +1,45 @@
+:root {
+  color-scheme: dark;
+
+  /* Stage ink */
+  --ink-950: #080b09;
+  --ink-900: #0b0f0c;
+  --ink-850: #0e140f;
+  --ink-800: #121912;
+  --ink-700: #1a231b;
+  --ink-600: #243026;
+
+  /* Warm paper */
+  --bone: #f0eadc;
+  --bone-strong: #f7f2e7;
+  --bone-soft: #c9c5b6;
+  --bone-muted: #a9a79b;
+  --bone-faint: #8e9085;
+  --paper: #ede6d6;
+  --paper-raised: #f4eee0;
+  --paper-ink: #131811;
+  --paper-soft: #4f564b;
+  --paper-muted: #5a5f54;
+  --paper-line: rgba(19, 24, 17, 0.16);
+  --paper-line-strong: rgba(19, 24, 17, 0.34);
+
+  /* One accent: cinnabar. Deep for fills on paper, bright for small text on ink. */
+  --accent: #b63520;
+  --accent-deep: #9e2e1b;
+  --accent-bright: #f08a70;
+  --accent-wash: rgba(182, 53, 32, 0.14);
+  --accent-line: rgba(240, 138, 112, 0.42);
+
+  --line: rgba(240, 234, 220, 0.14);
+  --line-strong: rgba(240, 234, 220, 0.28);
+  --scrim: rgba(4, 7, 5, 0.74);
+
+  --font-serif: "Noto Serif SC", "Songti SC", "STSong", "SimSun", serif;
+  --font-sans: "Noto Sans SC", "PingFang SC", "Microsoft YaHei", "Noto Sans CJK SC", sans-serif;
+  --font-display: "Bodoni Moda", "Times New Roman", "Georgia", serif;
+
+  --radius: 2px;
+  --page-pad: clamp(20px, 4.6vw, 72px);
+  --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+  --ease-soft: cubic-bezier(0.22, 0.61, 0.36, 1);
+}
