@@ -15,6 +15,7 @@ import {
   getSetting,
   getVoteForVoter,
   getVotes,
+  getVotesForVoter,
   resetEvent,
   setProgramStatus,
   setSetting,
@@ -151,6 +152,47 @@ export function createApp({ db, config }) {
     };
   }
 
+  function buildBallotState(voterId) {
+    const rows = getVotesForVoter(db, voterId).filter((row) => programById.has(row.program_id));
+    let myBallot = null;
+    if (rows.length > 0) {
+      const first = rows[0];
+      myBallot = {
+        departmentId: first.department_id,
+        departmentName: deptName.get(first.department_id) || '',
+        ratings: rows
+          .slice()
+          .sort((a, b) => (programById.get(a.program_id)?.order ?? 0) - (programById.get(b.program_id)?.order ?? 0))
+          .map((row) => ({
+            programId: row.program_id,
+            rating: row.rating,
+            counted: row.counted === 1,
+            createdAt: row.created_at,
+          })),
+        createdAt: first.created_at,
+      };
+    }
+
+    return {
+      event: config.event,
+      scoreMax: config.scoreMax,
+      departments: config.departments,
+      programs: programsInOrder.map((program) => ({
+        id: program.id,
+        order: program.order,
+        title: program.title,
+        type: program.type || '',
+        departmentId: program.departmentId,
+        departmentName: deptName.get(program.departmentId) || '',
+        status: 'open',
+      })),
+      myBallot,
+      publicUrl: config.publicUrl,
+      realtime: false,
+      serverTime: new Date().toISOString(),
+    };
+  }
+
   function buildAdminOverview() {
     const state = readEventState();
     let revealBlockedReason = null;
@@ -167,6 +209,7 @@ export function createApp({ db, config }) {
     const currentStats = state.currentProgram
       ? state.results.programs.find((program) => program.id === state.currentProgram.id)
       : null;
+    const submissionCount = new Set(state.votes.map((vote) => vote.voter_id)).size;
     return {
       event: config.event,
       scoreMax: config.scoreMax,
@@ -178,24 +221,33 @@ export function createApp({ db, config }) {
       canReveal,
       revealBlockedReason,
       currentVoteCount: currentStats ? currentStats.totalVotes : 0,
+      submissionCount,
       results: state.results,
       serverTime: new Date().toISOString(),
     };
   }
 
   function getOrCreateVoterId(req, res) {
-    const existing = req.cookies?.[config.cookieName];
-    let voterId = typeof existing === 'string' && UUID_RE.test(existing) ? existing : null;
-    if (!voterId) {
-      voterId = crypto.randomUUID();
-      res.cookie(config.cookieName, voterId, {
-        maxAge: config.cookieMaxAgeMs,
-        httpOnly: true,
-        sameSite: 'lax',
-        secure: req.secure,
-        path: '/',
-      });
-    }
+    // Cross-origin frontends (for example GitHub Pages calling this API through
+    // a tunnel) cannot rely on third-party cookies. Prefer a UUID the client
+    // keeps in localStorage; fall back to the cookie for same-origin clients.
+    const headerVoter = req.get('x-voter-id');
+    const cookieVoter = req.cookies?.[config.cookieName];
+    let voterId =
+      typeof headerVoter === 'string' && UUID_RE.test(headerVoter)
+        ? headerVoter
+        : typeof cookieVoter === 'string' && UUID_RE.test(cookieVoter)
+          ? cookieVoter
+          : null;
+    if (!voterId) voterId = crypto.randomUUID();
+    const cookieOptions = {
+      maxAge: config.cookieMaxAgeMs,
+      httpOnly: true,
+      sameSite: 'lax',
+      secure: req.secure,
+      path: '/',
+    };
+    if (cookieVoter !== voterId) res.cookie(config.cookieName, voterId, cookieOptions);
     return voterId;
   }
 
@@ -224,6 +276,67 @@ export function createApp({ db, config }) {
 
   api.get('/health', (_req, res) => {
     res.json({ ok: true, event: config.event.name, time: new Date().toISOString() });
+  });
+
+  api.get('/ballot', (req, res) => {
+    const voterId = getOrCreateVoterId(req, res);
+    res.json(buildBallotState(voterId));
+  });
+
+  api.post('/ballot', (req, res) => {
+    const body = req.body && typeof req.body === 'object' ? req.body : {};
+    const { departmentId, ratings } = body;
+    if (!config.departments.some((department) => department.id === departmentId)) {
+      throw badRequest('INVALID_DEPARTMENT', '请选择有效的部门。');
+    }
+    if (!Array.isArray(ratings) || ratings.length !== config.programs.length) {
+      throw badRequest(
+        'INCOMPLETE_BALLOT',
+        `请给全部 ${config.programs.length} 个节目评分后再提交。`,
+      );
+    }
+
+    const seen = new Set();
+    const normalized = [];
+    for (const entry of ratings) {
+      const program =
+        entry && typeof entry === 'object' && typeof entry.programId === 'string'
+          ? programById.get(entry.programId)
+          : null;
+      if (!program) throw badRequest('INVALID_PROGRAM', '节目信息有误，请刷新后重试。');
+      if (seen.has(program.id)) throw badRequest('DUPLICATE_PROGRAM', '节目评分重复。');
+      const rating = entry.rating;
+      if (!Number.isInteger(rating) || rating < 1 || rating > config.scoreMax) {
+        throw badRequest('INVALID_RATING', `请选择 1 到 ${config.scoreMax} 分之间的整数。`);
+      }
+      seen.add(program.id);
+      normalized.push({ program, rating });
+    }
+    if (seen.size !== config.programs.length) {
+      throw badRequest(
+        'INCOMPLETE_BALLOT',
+        `请给全部 ${config.programs.length} 个节目评分后再提交。`,
+      );
+    }
+
+    const voterId = getOrCreateVoterId(req, res);
+    const createdAt = new Date().toISOString();
+    const submit = db.transaction(() => {
+      if (getVotesForVoter(db, voterId).length > 0) {
+        throw conflict('ALREADY_SUBMITTED', '这台设备已经提交过评分了。');
+      }
+      const insert = db.prepare(
+        `INSERT INTO votes (program_id, department_id, rating, counted, voter_id, created_at)
+         VALUES (?, ?, ?, ?, ?, ?)`,
+      );
+      for (const { program, rating } of normalized) {
+        const counted = departmentId === program.departmentId ? 0 : 1;
+        insert.run(program.id, departmentId, rating, counted, voterId, createdAt);
+      }
+    });
+    submit();
+
+    res.status(201).json({ ballot: buildBallotState(voterId).myBallot });
   });
 
   api.get('/state', (req, res) => {
@@ -450,6 +563,30 @@ export function createApp({ db, config }) {
     res.setHeader('Content-Security-Policy', CSP);
     next();
   });
+
+  // Allow the static GitHub Pages frontend to call this API through the public
+  // tunnel. Only configured origins are allowed; same-origin requests are
+  // unaffected.
+  const corsOrigins = new Set(config.corsOrigins || []);
+  app.use((req, res, next) => {
+    const origin = req.get('origin');
+    const allowed = Boolean(origin && corsOrigins.has(origin));
+    if (allowed) {
+      res.setHeader('Access-Control-Allow-Origin', origin);
+      res.setHeader('Access-Control-Allow-Credentials', 'true');
+      res.setHeader('Vary', 'Origin');
+      res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization, X-Voter-Id');
+      res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
+      res.setHeader('Access-Control-Expose-Headers', 'Content-Disposition');
+    }
+    if (req.method === 'OPTIONS') {
+      res.status(204);
+      res.end();
+      return;
+    }
+    next();
+  });
+
   app.use(cookieParser());
   app.use(express.json({ limit: '16kb' }));
   app.use('/api', api);

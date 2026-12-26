@@ -4,11 +4,17 @@ import { PhArrowLeft, PhArrowRight } from '@phosphor-icons/vue';
 import BrandMark from './BrandMark.vue';
 import ProgramBill from './ProgramBill.vue';
 import { eventHeadline, pad2 } from '../format';
-import type { PublicState } from '../types';
+import type { Department, EventInfo, PublicProgram } from '../types';
+
+type LoginState = {
+  event: EventInfo;
+  departments: Department[];
+  programs: PublicProgram[];
+};
 
 const props = withDefaults(
   defineProps<{
-    state: PublicState;
+    state: LoginState;
     initialDept?: string | null;
     allowBack?: boolean;
   }>(),
@@ -66,8 +72,6 @@ function submit() {
               <span class="dept__mark" aria-hidden="true"></span>
             </label>
           </fieldset>
-
-          <p class="login__note">同部门评分会记录，但不计入该节目的最终得分。</p>
 
           <button
             type="submit"
@@ -299,18 +303,10 @@ function submit() {
   background: var(--accent-bright);
 }
 
-.login__note {
-  margin-top: 13px;
-  color: var(--paper-soft);
-  font-size: 12px;
-  line-height: 1.7;
-  letter-spacing: 0.01em;
-}
-
 .login__submit {
   justify-content: space-between;
   min-height: 54px;
-  margin-top: 18px;
+  margin-top: 22px;
   padding: 0 18px;
   font-size: 16px;
 }

@@ -5,23 +5,13 @@ export const router = createRouter({
   routes: [
     {
       path: '/',
-      name: 'vote',
-      component: () => import('./views/VoteView.vue'),
+      name: 'ballot',
+      component: () => import('./views/BallotView.vue'),
     },
     {
       path: '/host',
       name: 'host',
-      component: () => import('./views/HostView.vue'),
-    },
-    {
-      path: '/stage',
-      name: 'stage',
-      component: () => import('./views/StageView.vue'),
-    },
-    {
-      path: '/results',
-      name: 'results',
-      component: () => import('./views/ResultsView.vue'),
+      component: () => import('./views/HostDataView.vue'),
     },
     {
       path: '/:pathMatch(.*)*',

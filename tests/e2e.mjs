@@ -12,9 +12,8 @@ const PORT = 8790;
 const EXTERNAL_BASE = (process.env.E2E_BASE_URL || '').replace(/\/+$/, '');
 const EXTERNAL = Boolean(EXTERNAL_BASE);
 const BASE = EXTERNAL_BASE || `http://127.0.0.1:${PORT}`;
+const API_BASE = (process.env.E2E_API_BASE || BASE).replace(/\/+$/, '');
 const PASSWORD = process.env.E2E_ADMIN_PASSWORD || 'E2eHost-2027!';
-const QR_HOST = process.env.E2E_QR_HOST || 'gala.test';
-const QR_HOST_PATTERN = new RegExp(QR_HOST.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
 const EDGE_CANDIDATES = [
   process.env.E2E_BROWSER_PATH,
   'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe',
@@ -23,11 +22,38 @@ const EDGE_CANDIDATES = [
   'C:/Program Files (x86)/Google/Chrome/Application/chrome.exe',
 ].filter(Boolean);
 
+const PROGRAM_IDS = [
+  'jiangnan',
+  'wohuideng',
+  'longlidiansi',
+  'trouble-marker',
+  'womenlia',
+  'daoxiang',
+  'zuixuanminzufeng',
+];
+
+const TECH_SCORES = {
+  jiangnan: 8,
+  wohuideng: 9,
+  longlidiansi: 8,
+  'trouble-marker': 7,
+  womenlia: 9,
+  daoxiang: 10,
+  zuixuanminzufeng: 8,
+};
+const MEDIA_SCORES = {
+  jiangnan: 9,
+  wohuideng: 8,
+  longlidiansi: 9,
+  'trouble-marker': 8,
+  womenlia: 8,
+  daoxiang: 9,
+  zuixuanminzufeng: 9,
+};
+
 mkdirSync(OUT, { recursive: true });
 if (!EXTERNAL) {
-  for (const suffix of ['', '-wal', '-shm']) {
-    rmSync(`${DB_PATH}${suffix}`, { force: true });
-  }
+  for (const suffix of ['', '-wal', '-shm']) rmSync(`${DB_PATH}${suffix}`, { force: true });
   assert.ok(existsSync(path.join(ROOT, 'client', 'dist', 'index.html')), 'Run `npm run build` first.');
 }
 
@@ -40,8 +66,6 @@ function log(message) {
 function watch(page, label) {
   page.on('console', (message) => {
     if (message.type() !== 'error') return;
-    // The test deliberately submits a wrong host password once. Chrome logs
-    // the resulting 401 resource error; it is expected and not a page defect.
     if (/status of 401/i.test(message.text())) return;
     errors.push(`[${label}] console: ${message.text()}`);
   });
@@ -61,7 +85,7 @@ if (!EXTERNAL) {
       ADMIN_PASSWORD: PASSWORD,
       EVENT_NAME: '2027 元旦晚会',
       EVENT_YEAR: '2027',
-      PUBLIC_URL: 'http://gala.test',
+      PUBLIC_URL: `http://127.0.0.1:${PORT}`,
       DATABASE_PATH: DB_PATH,
     },
     stdio: 'inherit',
@@ -72,11 +96,11 @@ if (!EXTERNAL) {
 }
 
 async function waitForServer() {
-  const deadline = Date.now() + 15_000;
+  const deadline = Date.now() + 20_000;
   while (Date.now() < deadline) {
     if (serverExited) throw new Error('Test server exited before becoming ready.');
     try {
-      const response = await fetch(`${BASE}/api/health`);
+      const response = await fetch(`${API_BASE}/api/health`);
       if (response.ok) return;
     } catch {
       // keep waiting
@@ -88,6 +112,7 @@ async function waitForServer() {
 
 let browser;
 let adminApi;
+let adminHeaders = {};
 const contexts = [];
 
 function newContext(options, label) {
@@ -96,7 +121,7 @@ function newContext(options, label) {
   return context;
 }
 
-async function waitForText(locator, expected, timeout = 10_000) {
+async function waitForText(locator, expected, timeout = 12_000) {
   const deadline = Date.now() + timeout;
   let last = '';
   while (Date.now() < deadline) {
@@ -106,7 +131,7 @@ async function waitForText(locator, expected, timeout = 10_000) {
         if (last.includes(expected)) return;
       }
     } catch {
-      // The element can be re-rendered while polling; try again.
+      // re-render while polling
     }
     await new Promise((resolve) => setTimeout(resolve, 100));
   }
@@ -124,12 +149,6 @@ async function assertNoOverflow(page, label) {
   );
 }
 
-async function audienceLogin(page, dept) {
-  await page.locator(`.dept[data-dept="${dept}"]`).waitFor();
-  await page.locator(`.dept[data-dept="${dept}"]`).click();
-  await page.locator('[data-testid="enter-voting"]').click();
-}
-
 async function mobilePage(label) {
   const context = await newContext(
     {
@@ -145,93 +164,132 @@ async function mobilePage(label) {
   return page;
 }
 
-async function apiAdminLogin() {
-  const api = await playwrightRequest.newContext({ baseURL: BASE });
+async function audienceLogin(page, dept) {
+  await page.locator(`.dept[data-dept="${dept}"]`).click();
+  await page.locator('[data-testid="enter-voting"]').click();
+}
+
+async function rateAll(page, scores) {
+  for (const programId of PROGRAM_IDS) {
+    const score = scores[programId];
+    await page.locator(`.ballot-row[data-program="${programId}"] [data-score="${score}"]`).click();
+  }
+}
+
+async function loginHost(page) {
+  await page.locator('[data-testid="host-password"]').fill(PASSWORD);
+  await page.locator('[data-testid="host-login-submit"]').click();
+  await page.locator('.console__title').waitFor();
+}
+
+async function apiLogin() {
+  const api = await playwrightRequest.newContext({ baseURL: API_BASE });
   const response = await api.post('/api/admin/login', { data: { password: PASSWORD } });
   assert.equal(response.status(), 200);
   const { token } = await response.json();
   return { api, headers: { Authorization: `Bearer ${token}` } };
 }
 
-async function apiOpen(programId) {
-  const response = await adminApi.post(`/api/admin/programs/${programId}/open`, {
-    headers: adminHeaders,
-  });
-  assert.equal(response.status(), 200, `Could not open ${programId}`);
+async function apiReset() {
+  const response = await adminApi.post('/api/admin/reset', { headers: adminHeaders });
+  assert.equal(response.status(), 200);
 }
-
-async function apiClose(programId) {
-  const response = await adminApi.post(`/api/admin/programs/${programId}/close`, {
-    headers: adminHeaders,
-  });
-  assert.equal(response.status(), 200, `Could not close ${programId}`);
-}
-
-async function apiVote(programId, departmentId, rating) {
-  const voter = await playwrightRequest.newContext({ baseURL: BASE });
-  try {
-    const response = await voter.post('/api/votes', {
-      data: { programId, departmentId, rating },
-    });
-    assert.equal(
-      response.status(),
-      201,
-      `Vote failed for ${programId}/${departmentId}/${rating}: ${await response.text()}`,
-    );
-  } finally {
-    await voter.dispose();
-  }
-}
-
-let adminHeaders = {};
 
 async function run() {
   await waitForServer();
+  const login = await apiLogin();
+  adminApi = login.api;
+  adminHeaders = login.headers;
+  await apiReset();
+
   const executable = EDGE_CANDIDATES.find((candidate) => existsSync(candidate));
   browser = await chromium.launch(
     executable ? { executablePath: executable, headless: true } : { channel: 'msedge', headless: true },
   );
 
-  const apiLogin = await apiAdminLogin();
-  adminApi = apiLogin.api;
-  adminHeaders = apiLogin.headers;
+  log('Checking public ballot data and privacy.');
+  const publicApi = await playwrightRequest.newContext({ baseURL: API_BASE });
+  const initial = await publicApi.get('/api/ballot');
+  assert.equal(initial.status(), 200);
+  const initialBody = await initial.json();
+  assert.deepEqual(initialBody.programs.map((program) => program.id), PROGRAM_IDS);
+  assert.equal(initialBody.myBallot, null);
+  assert.equal('results' in initialBody, false);
+  assert.equal('currentVoteCount' in initialBody, false);
+  const unauthorizedAdmin = await publicApi.get('/api/admin/overview');
+  assert.equal(unauthorizedAdmin.status(), 401);
 
-  // --- Initial states -------------------------------------------------------
-  log('Checking initial playbill, pending results, and clean public state.');
-  const publicBefore = await (await playwrightRequest.newContext({ baseURL: BASE })).get('/api/state');
-  const publicBeforeBody = await publicBefore.json();
-  assert.equal(publicBeforeBody.results, null);
-  assert.equal(publicBeforeBody.resultsRevealed, false);
-  assert.equal(publicBeforeBody.programs.every((program) => program.status === 'upcoming'), true);
-
-  const stageContext = await newContext({ viewport: { width: 1600, height: 900 } }, 'stage');
-  const stage = await stageContext.newPage();
-  watch(stage, 'stage');
-  await stage.goto(`${BASE}/stage`, { waitUntil: 'domcontentloaded' });
-  await waitForText(stage.locator('.playbill-title'), '节目单');
-  await assertNoOverflow(stage, 'stage playbill');
-
-  const resultsContext = await newContext({ viewport: { width: 1440, height: 1000 } }, 'results');
-  const resultsPage = await resultsContext.newPage();
-  watch(resultsPage, 'results');
-  await resultsPage.goto(`${BASE}/results`, { waitUntil: 'domcontentloaded' });
-  await waitForText(resultsPage.locator('.pending__title'), '尚未公布');
-  await assertNoOverflow(resultsPage, 'pending results');
-
-  // --- Audience login at 390 px --------------------------------------------
-  log('Checking the mobile login and the no-vote waiting state.');
+  log('Checking the mobile login page and the removed same-department note.');
   const tech = await mobilePage('tech');
   await tech.goto(`${BASE}/`, { waitUntil: 'domcontentloaded' });
   await waitForText(tech.locator('.login__heading'), '选择你的部门');
+  assert.equal(await tech.getByText('同部门评分会记录', { exact: false }).count(), 0);
+  assert.equal(await tech.getByText('不计入该节目的最终得分', { exact: false }).count(), 0);
   assert.equal(await tech.locator('[data-testid="enter-voting"]').isDisabled(), true);
   await assertNoOverflow(tech, 'mobile login');
-  await audienceLogin(tech, 'tech');
-  await waitForText(tech.locator('.interlude__title'), '节目单');
-  await waitForText(tech.locator('.interlude__lead'), '评分尚未开始');
-  await assertNoOverflow(tech, 'mobile idle');
 
-  // --- Host login, including a wrong-password error and a reload -----------
-  log('Logging into the host console, rejecting a wrong password, and reloading.');
+  log('Rating all seven programmes and submitting once.');
+  await audienceLogin(tech, 'tech');
+  await waitForText(tech.locator('.ballot-head__title'), '评分单');
+  assert.equal(await tech.locator('.ballot-row').count(), 7);
+  assert.equal(await tech.locator('[data-testid="submit-ballot"]').isDisabled(), true);
+  await assertNoOverflow(tech, 'mobile ballot');
+
+  for (const programId of PROGRAM_IDS.slice(0, 6)) {
+    await tech.locator(`.ballot-row[data-program="${programId}"] [data-score="${TECH_SCORES[programId]}"]`).click();
+  }
+  assert.equal(await tech.locator('[data-testid="submit-ballot"]').isDisabled(), true);
+  await tech.locator('.ballot-row[data-program="zuixuanminzufeng"] [data-score="8"]').click();
+  assert.equal(await tech.locator('[data-testid="submit-ballot"]').isDisabled(), false);
+  await tech.locator('[data-testid="submit-ballot"]').click();
+
+  await waitForText(tech.locator('.submitted__title'), '评分已提交');
+  assert.equal(await tech.locator('.submitted__row').count(), 7);
+  assert.equal(await tech.getByText('部门得分', { exact: false }).count(), 0);
+  await assertNoOverflow(tech, 'mobile submitted ballot');
+
+  log('Reloading the submitted ballot and checking the restricted routes.');
+  await tech.reload({ waitUntil: 'domcontentloaded' });
+  await waitForText(tech.locator('.submitted__title'), '评分已提交');
+  const voterId = await tech.evaluate(() => localStorage.getItem('gala.voter'));
+  assert.ok(voterId, 'voter id should be stored in localStorage');
+  const anonymousState = await publicApi.get('/api/ballot');
+  const anonymousBody = await anonymousState.json();
+  assert.equal(anonymousBody.myBallot, null);
+  assert.equal('results' in anonymousBody, false);
+
+  const duplicate = await playwrightRequest.newContext({
+    baseURL: API_BASE,
+    extraHTTPHeaders: { 'X-Voter-Id': voterId },
+  });
+  const ownState = await duplicate.get('/api/ballot');
+  const ownBody = await ownState.json();
+  assert.equal(ownBody.myBallot.ratings.length, 7);
+  assert.equal('results' in ownBody, false);
+  const duplicateResponse = await duplicate.post('/api/ballot', {
+    data: { departmentId: 'tech', ratings: PROGRAM_IDS.map((programId) => ({ programId, rating: 8 })) },
+  });
+  assert.equal(duplicateResponse.status(), 409);
+  assert.equal((await duplicateResponse.json()).error.code, 'ALREADY_SUBMITTED');
+
+  await tech.goto(`${BASE}/results`, { waitUntil: 'domcontentloaded' });
+  await waitForText(tech.locator('.submitted__title'), '评分已提交');
+  assert.equal(await tech.locator('.rank-row').count(), 0);
+  assert.equal(await tech.locator('.sheet').count(), 0);
+  await tech.goto(`${BASE}/stage`, { waitUntil: 'domcontentloaded' });
+  await waitForText(tech.locator('.submitted__title'), '评分已提交');
+
+  log('Submitting a second ballot from another department.');
+  const media = await mobilePage('media');
+  await media.goto(`${BASE}/`, { waitUntil: 'domcontentloaded' });
+  await waitForText(media.locator('.login__heading'), '选择你的部门');
+  await audienceLogin(media, 'media');
+  await waitForText(media.locator('.ballot-head__title'), '评分单');
+  await rateAll(media, MEDIA_SCORES);
+  await media.locator('[data-testid="submit-ballot"]').click();
+  await waitForText(media.locator('.submitted__title'), '评分已提交');
+
+  log('Opening the host dashboard, checking auth, aggregates, exports, and reset.');
   const hostContext = await newContext({ viewport: { width: 1440, height: 1000 } }, 'host');
   const host = await hostContext.newPage();
   watch(host, 'host');
@@ -240,233 +298,72 @@ async function run() {
   await host.locator('[data-testid="host-password"]').fill('wrong-password');
   await host.locator('[data-testid="host-login-submit"]').click();
   await waitForText(host.locator('.login-form__error'), '密码不正确');
-  await host.locator('[data-testid="host-password"]').fill(PASSWORD);
-  await host.locator('[data-testid="host-login-submit"]').click();
-  await host.locator('.console').waitFor();
-  await waitForText(host.locator('.console__title'), '主持人控台');
-  await host.reload({ waitUntil: 'domcontentloaded' });
-  await host.locator('.console').waitFor();
-  await waitForText(host.locator('.console__title'), '主持人控台');
+  await loginHost(host);
+  await waitForText(host.locator('[data-testid="submission-count"]'), '2');
+  await assertNoOverflow(host, 'host dashboard');
 
-  // --- Start the first programme, check stage QR and audience ballot --------
-  log('Starting 《江南》, checking the QR panel and the same-department ballot.');
-  await host.locator('[data-program="jiangnan"]').getByRole('button', { name: '开始评分' }).click();
-  await host.locator('[data-testid="close-current"]').waitFor();
-  await waitForText(host.locator('.cue__title'), '江南');
-  assert.equal(await host.locator('.qr-card__url').innerText(), QR_HOST);
-  assert.equal(await host.locator('.cue__warn').count(), 0);
+  const deptRows = await host.locator('.console__grid .data-table tbody tr').allInnerTexts();
+  assert.equal(deptRows.length, 5);
+  const deptText = deptRows.map((row) => row.replace(/\s+/g, ' ').trim()).join('\n');
+  assert.match(deptText, /技术部\s+9\.00\s+2\s+2/);
+  assert.match(deptText, /网新部\s+9\.00\s+2\s+2/);
+  assert.match(deptText, /人事部\s+8\.50\s+2\s+0/);
+  assert.match(deptText, /宣传部\s+8\.50\s+2\s+0/);
+  assert.match(deptText, /外联部\s+7\.50\s+2\s+0/);
 
-  await waitForText(stage.locator('.stage-title'), '江南');
-  assert.equal(await stage.locator('.qr-card__url').innerText(), QR_HOST);
-  assert.match(await stage.locator('.qr-card__frame img').getAttribute('alt'), QR_HOST_PATTERN);
-  assert.equal(await stage.locator('.qr-card__count-value').innerText(), '0');
-  assert.equal(await stage.locator('.stage-qr__warn').count(), 0);
+  const programRows = await host.locator('.data-table--programs tbody tr').allInnerTexts();
+  assert.equal(programRows.length, 7);
+  const programText = programRows.map((row) => row.replace(/\s+/g, ' ').trim()).join('\n');
+  assert.match(programText, /江南.*9\.00.*1.*1.*2/);
+  assert.match(programText, /我会等.*9\.00.*1.*1.*2/);
+  assert.match(programText, /隆里电丝.*8\.50.*2.*0.*2/);
+  assert.match(programText, /Trouble Marker.*7\.50.*2.*0.*2/);
+  await waitForText(host.locator('.stats'), '有效票');
+  const statsText = (await host.locator('.stats').innerText()).replace(/\s+/g, ' ');
+  assert.match(statsText, /已提交\s*2/);
+  assert.match(statsText, /有效票\s*10/);
+  assert.match(statsText, /同部门未计入\s*4/);
 
-  await waitForText(tech.locator('.ballot__title'), '江南');
-  assert.equal(await tech.locator('.dept-warning').count(), 1);
-  await waitForText(tech.locator('.dept-warning__text'), '不计入最终得分');
-  await assertNoOverflow(tech, 'same-department ballot');
-
-  // --- Cast a same-department vote and verify the receipt -------------------
-  log('Casting an excluded same-department vote and reloading the receipt.');
-  await tech.locator('[data-score="8"]').click();
-  await waitForText(tech.locator('[data-testid="submit-vote"]'), '提交 8 分');
-  await tech.locator('[data-testid="submit-vote"]').click();
-  await tech.locator('.receipt').waitFor();
-  assert.equal(await tech.locator('.receipt__score-value').innerText(), '8');
-  await waitForText(tech.locator('.receipt__details'), '不计入');
-  await waitForText(tech.locator('.receipt__note'), '不计入最终得分');
-  await waitForText(tech.locator('.receipt__state'), '评分已记录');
-  await tech.reload({ waitUntil: 'domcontentloaded' });
-  await tech.locator('.receipt').waitFor();
-  await waitForText(tech.locator('.receipt__details'), '不计入');
-  assert.equal(await tech.locator('.receipt__score-value').innerText(), '8');
-
-  // --- A valid vote from another department ---------------------------------
-  log('Casting a valid vote from another department.');
-  const media = await mobilePage('media');
-  await media.goto(`${BASE}/`, { waitUntil: 'domcontentloaded' });
-  await audienceLogin(media, 'media');
-  await waitForText(media.locator('.ballot__title'), '江南');
-  assert.equal(await media.locator('.dept-warning').count(), 0);
-  await media.locator('[data-score="9"]').click();
-  await media.locator('[data-testid="submit-vote"]').click();
-  await media.locator('.receipt').waitFor();
-  assert.equal(await media.locator('.receipt__score-value').innerText(), '9');
-  await waitForText(media.locator('.receipt__details'), '计入有效票');
-  assert.equal(await media.locator('.receipt__note').count(), 0);
-  await assertNoOverflow(media, 'counted receipt');
-
-  await host.waitForFunction(
-    () => (document.querySelector('.cue__stats')?.textContent || '').includes('9.00'),
-    { timeout: 12_000 },
-  );
-  const liveStats = (await host.locator('.cue__stats dd').allInnerTexts()).map((text) => text.trim());
-  assert.deepEqual(liveStats.slice(0, 3), ['2', '1', '1']);
-  await stage.waitForFunction(
-    () => document.querySelector('.qr-card__count-value')?.textContent?.trim() === '2',
-    { timeout: 12_000 },
-  );
-
-  // --- Close, move to the second programme, and check state transitions -----
-  log('Closing the round, checking the interlude, and moving to 《我会等》.');
-  await host.locator('[data-testid="close-current"]').click();
-  await stage.locator('.stage-next').waitFor({ timeout: 12_000 });
-  await waitForText(stage.locator('.stage-next__title'), '我会等');
-  await waitForText(tech.locator('.receipt__wait'), '等待下一首节目开始');
-  await waitForText(media.locator('.receipt__wait'), '等待下一首节目开始');
-
-  await host.locator('[data-program="wohuideng"]').getByRole('button', { name: '开始评分' }).click();
-  await host.locator('[data-testid="close-current"]').waitFor();
-  await waitForText(stage.locator('.stage-title'), '我会等');
-  await waitForText(tech.locator('.ballot__title'), '我会等');
-  await waitForText(media.locator('.ballot__title'), '我会等');
-  assert.equal(await tech.locator('.dept-warning').count(), 0);
-  assert.equal(await media.locator('.dept-warning').count(), 1);
-
-  await tech.locator('[data-score="10"]').click();
-  await tech.locator('[data-testid="submit-vote"]').click();
-  await waitForText(tech.locator('.receipt__details'), '计入有效票');
-  await media.locator('[data-score="9"]').click();
-  await media.locator('[data-testid="submit-vote"]').click();
-  await waitForText(media.locator('.receipt__details'), '不计入');
-  await host.locator('[data-testid="close-current"]').click();
-  await host.waitForFunction(
-    () => !document.querySelector('[data-testid="close-current"]'),
-    { timeout: 8000 },
-  );
-
-  // --- Seed the remaining five programmes through the API --------------------
-  log('Seeding the remaining five programmes.');
-  await apiOpen('longlidiansi');
-  await apiVote('longlidiansi', 'tech', 8);
-  await apiVote('longlidiansi', 'media', 9);
-
-  await apiOpen('trouble-marker');
-  await apiVote('trouble-marker', 'tech', 9);
-  await apiVote('trouble-marker', 'media', 8);
-
-  await apiOpen('womenlia');
-  await apiVote('womenlia', 'tech', 9);
-  await apiVote('womenlia', 'hr', 10);
-  await apiVote('womenlia', 'media', 9);
-
-  await apiOpen('daoxiang');
-  await apiVote('daoxiang', 'media', 7);
-  await apiVote('daoxiang', 'hr', 8);
-  await apiVote('daoxiang', 'tech', 9);
-
-  await apiOpen('zuixuanminzufeng');
-  await apiVote('zuixuanminzufeng', 'tech', 9);
-  await apiVote('zuixuanminzufeng', 'media', 9);
-  await apiClose('zuixuanminzufeng');
-
-  const publicBeforeReveal = await (await playwrightRequest.newContext({ baseURL: BASE })).get('/api/state');
-  const publicBeforeRevealBody = await publicBeforeReveal.json();
-  assert.equal(publicBeforeRevealBody.results, null);
-  assert.equal(publicBeforeRevealBody.resultsRevealed, false);
-  assert.equal(publicBeforeRevealBody.allClosed, true);
-
-  // --- Reveal with a cancel step, then verify the result pages ---------------
-  log('Cancelling the reveal dialog, then publishing and checking results on every surface.');
-  await host.waitForFunction(
-    () => {
-      const button = document.querySelector('[data-testid="reveal-results"]');
-      return button && !button.disabled;
-    },
-    { timeout: 12_000 },
-  );
-  await host.locator('[data-testid="reveal-results"]').click();
-  await host.locator('dialog.confirm').waitFor();
-  assert.equal(await host.locator('dialog.confirm').evaluate((element) => element.open), true);
-  await host.locator('[data-testid="dialog-cancel"]').click();
-  await host.waitForTimeout(250);
-  assert.equal(await host.locator('dialog.confirm').evaluate((element) => element.open), false);
-  assert.equal(await host.locator('[data-testid="retract-results"]').count(), 0);
-
-  await host.locator('[data-testid="reveal-results"]').click();
-  await host.locator('[data-testid="dialog-confirm"]').click();
-  await host.locator('[data-testid="retract-results"]').waitFor();
-  await waitForText(host.locator('.console__status'), '结果已公布');
-  await assertNoOverflow(host, 'revealed console');
-
-  await resultsPage.reload({ waitUntil: 'domcontentloaded' });
-  await resultsPage.locator('.sheet').waitFor();
-  await waitForText(resultsPage.locator('#winner-name'), '网新部');
-  await waitForText(resultsPage.locator('.winner__label'), '第一名');
-  assert.equal(await resultsPage.locator('.winner__score-value').innerText(), '9.75');
-  const resultDepts = (await resultsPage.locator('.rank-row__dept').allInnerTexts()).map((text) => text.trim());
-  assert.deepEqual(resultDepts, ['网新部', '宣传部', '外联部', '人事部', '技术部']);
-  const resultRanks = (await resultsPage.locator('.rank-row__pos').allInnerTexts()).map((text) => text.trim());
-  assert.deepEqual(resultRanks, ['01', '02', '03', '03', '05']);
-  await waitForText(resultsPage.locator('.sheet__totals'), '有效票 12');
-  await waitForText(resultsPage.locator('.sheet__totals'), '同部门未计入 4');
-  await assertNoOverflow(resultsPage, 'desktop results');
-
-  await stage.locator('.sheet').waitFor({ timeout: 12_000 });
-  await waitForText(stage.locator('#winner-name'), '网新部');
-  assert.equal(await stage.locator('.winner__score-value').innerText(), '9.75');
-
-  const rootContext = await newContext({ viewport: { width: 1280, height: 900 } }, 'root');
-  const rootPage = await rootContext.newPage();
-  watch(rootPage, 'root');
-  await rootPage.goto(`${BASE}/`, { waitUntil: 'domcontentloaded' });
-  await rootPage.waitForURL('**/results', { timeout: 8000 });
-  await rootPage.locator('.sheet').waitFor();
-  await waitForText(rootPage.locator('#winner-name'), '网新部');
-
-  // --- Exports --------------------------------------------------------------
-  log('Exporting vote detail and score CSVs.');
   const [votesDownload] = await Promise.all([
     host.waitForEvent('download'),
-    host.getByRole('button', { name: '投票明细' }).click(),
+    host.locator('[data-testid="export-votes"]').click(),
   ]);
   assert.match(votesDownload.suggestedFilename(), /^gala-votes-\d{8}-\d{4}\.csv$/);
-  const votesPath = await votesDownload.path();
-  const votesCsv = readFileSync(votesPath, 'utf8');
+  const votesCsv = readFileSync(await votesDownload.path(), 'utf8');
   assert.ok(votesCsv.startsWith('\uFEFF'));
   assert.ok(votesCsv.includes('序号,节目,节目所属部门,表演形式,评分,投票部门,是否计入,投票时间'));
-  assert.ok(votesCsv.includes('1,江南,技术部,合唱,9,网新部,计入,'));
   assert.ok(votesCsv.includes('1,江南,技术部,合唱,8,技术部,不计入（同部门）,'));
+  assert.ok(votesCsv.includes('2,我会等,网新部,合唱,9,技术部,计入,'));
 
   const [scoresDownload] = await Promise.all([
     host.waitForEvent('download'),
-    host.getByRole('button', { name: '得分表' }).click(),
+    host.locator('[data-testid="export-scores"]').click(),
   ]);
   assert.match(scoresDownload.suggestedFilename(), /^gala-scores-\d{8}-\d{4}\.csv$/);
   const scoresCsv = readFileSync(await scoresDownload.path(), 'utf8');
   assert.ok(scoresCsv.includes('部门得分'));
-  assert.ok(scoresCsv.includes('网新部,9.75'));
-  assert.ok(scoresCsv.includes('有效票,12'));
+  assert.ok(scoresCsv.includes('有效票,10'));
+  assert.ok(scoresCsv.includes('网新部,9,'));
+  assert.ok(scoresCsv.includes('Trouble Marker,外联部,双人舞,7.5,2,0,2'));
 
-  // --- Reset ----------------------------------------------------------------
-  log('Resetting the event and confirming the public pages return to their holding states.');
   await host.locator('[data-testid="reset-event"]').click();
   await host.locator('dialog.confirm').waitFor();
   await waitForText(host.locator('dialog.confirm'), '清空全部评分');
   await host.locator('[data-testid="dialog-confirm"]').click();
-  await host.locator('.cue__empty-title').waitFor();
-  await waitForText(host.locator('.cue__empty-title'), '尚未开始评分');
-  assert.equal(await host.locator('.cue__title').count(), 0);
-  assert.equal(await host.locator('[data-testid="reveal-results"]').isDisabled(), true);
-
-  await resultsPage.reload({ waitUntil: 'domcontentloaded' });
-  await waitForText(resultsPage.locator('.pending__title'), '尚未公布');
-  await stage.waitForFunction(
-    () => Boolean(document.querySelector('.playbill-title')),
+  await host.waitForFunction(
+    () => (document.querySelector('[data-testid="submission-count"]')?.textContent || '').includes('0'),
     { timeout: 12_000 },
   );
-  await waitForText(stage.locator('.playbill-title'), '节目单');
+  const afterReset = await publicApi.get('/api/ballot');
+  assert.equal((await afterReset.json()).myBallot, null);
 
-  const cleanState = await (await playwrightRequest.newContext({ baseURL: BASE })).get('/api/state');
-  const cleanBody = await cleanState.json();
-  assert.equal(cleanBody.resultsRevealed, false);
-  assert.equal(cleanBody.results, null);
-  assert.equal(cleanBody.currentProgramId, null);
-  assert.equal(cleanBody.allClosed, false);
-  assert.equal(cleanBody.programs.every((program) => program.status === 'upcoming'), true);
+  await tech.goto(`${BASE}/`, { waitUntil: 'domcontentloaded' });
+  await waitForText(tech.locator('.ballot-head__title'), '评分单');
+  assert.equal(await tech.locator('.submitted__title').count(), 0);
 
-  log('All browser checks passed.');
+  await publicApi.dispose();
+  await duplicate.dispose();
+  log('All ballot browser checks passed.');
 }
 
 let exitCode = 0;
@@ -485,7 +382,7 @@ try {
     try {
       await context.close();
     } catch {
-      // already closed
+      // closed already
     }
   }
   if (browser) await browser.close().catch(() => {});
@@ -499,9 +396,7 @@ try {
         resolve();
       });
     });
-    for (const suffix of ['', '-wal', '-shm']) {
-      rmSync(`${DB_PATH}${suffix}`, { force: true });
-    }
+    for (const suffix of ['', '-wal', '-shm']) rmSync(`${DB_PATH}${suffix}`, { force: true });
   }
   process.exitCode = exitCode;
 }

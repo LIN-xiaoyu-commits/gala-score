@@ -8,6 +8,7 @@ export default defineConfig(({ mode }) => {
   const apiTarget = env.VITE_API_TARGET || `http://127.0.0.1:${env.PORT || '8787'}`;
 
   return {
+    base: env.VITE_BASE_PATH || '/',
     plugins: [vue()],
     server: {
       port: 5173,

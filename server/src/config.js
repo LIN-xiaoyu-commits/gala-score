@@ -10,6 +10,21 @@ export const ROOT_DIR = path.resolve(SRC_DIR, '..', '..');
 // win because dotenv does not overwrite existing values.
 dotenv.config({ path: path.join(ROOT_DIR, '.env'), quiet: true });
 
+function normalizeCorsOrigins(value) {
+  return String(value || '')
+    .split(',')
+    .map((item) => item.trim())
+    .filter(Boolean)
+    .map((item) => {
+      try {
+        return new URL(item).origin;
+      } catch {
+        return null;
+      }
+    })
+    .filter(Boolean);
+}
+
 function normalizePublicUrl(value) {
   if (!value) return null;
   const trimmed = String(value).trim().replace(/\/+$/, '');
@@ -58,6 +73,7 @@ export function loadConfig(env = process.env) {
     cookieMaxAgeMs: 180 * 24 * 60 * 60 * 1000,
     databasePath,
     publicUrl: normalizePublicUrl(env.PUBLIC_URL),
+    corsOrigins: normalizeCorsOrigins(env.CORS_ORIGIN),
     clientDist: env.CLIENT_DIST
       ? path.resolve(ROOT_DIR, env.CLIENT_DIST)
       : path.join(ROOT_DIR, 'client', 'dist'),

@@ -81,6 +81,36 @@ export interface PublicState {
   serverTime: string;
 }
 
+export interface BallotRating {
+  programId: string;
+  rating: number;
+  counted: boolean;
+  createdAt: string;
+}
+
+export interface BallotSubmission {
+  departmentId: string;
+  departmentName: string;
+  ratings: BallotRating[];
+  createdAt: string;
+}
+
+export interface BallotState {
+  event: EventInfo;
+  scoreMax: number;
+  departments: Department[];
+  programs: PublicProgram[];
+  myBallot: BallotSubmission | null;
+  publicUrl: string | null;
+  realtime: boolean;
+  serverTime: string;
+}
+
+export interface BallotSubmissionPayload {
+  departmentId: string;
+  ratings: Array<{ programId: string; rating: number }>;
+}
+
 export interface AdminOverview {
   event: EventInfo;
   scoreMax: number;
@@ -92,6 +122,7 @@ export interface AdminOverview {
   canReveal: boolean;
   revealBlockedReason: string | null;
   currentVoteCount: number;
+  submissionCount: number;
   results: ResultsPayload;
   serverTime: string;
 }

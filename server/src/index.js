@@ -33,9 +33,7 @@ const server = app.listen(config.port, config.host, () => {
   console.log(`  ${config.event.name} · 节目评分`);
   console.log(`  本地预览      ${local}`);
   console.log(`  观众入口      ${local}/`);
-  console.log(`  主持人控台    ${local}/host`);
-  console.log(`  舞台大屏      ${local}/stage`);
-  console.log(`  最终结果      ${local}/results`);
+  console.log(`  数据后台      ${local}/host`);
   if (!hasClient) {
     console.log('  前端尚未构建，请另开终端运行 npm run dev，或执行 npm run build 后再启动。');
   }
@@ -43,7 +41,7 @@ const server = app.listen(config.port, config.host, () => {
     console.log(`  二维码地址    ${config.publicUrl}/`);
   } else {
     const lan = lanAddresses().map((address) => `http://${address}:${config.port}`);
-    console.log('  二维码地址    使用打开大屏时的当前域名；手机扫码请通过公网域名或局域网地址访问。');
+    console.log('  二维码地址    使用打开观众页时的当前域名；手机扫码请通过公网域名或局域网地址访问。');
     if (lan.length > 0) {
       console.log(`  同一 Wi-Fi 测试  ${lan.join('  ')}`);
       console.log('               想让二维码指向局域网地址，请在 .env 设置 PUBLIC_URL。');

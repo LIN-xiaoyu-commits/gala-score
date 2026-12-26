@@ -1,11 +1,36 @@
+import { ensureVoterId } from './storage';
 import type {
   AdminLoginResponse,
   AdminOverview,
+  BallotState,
+  BallotSubmission,
+  BallotSubmissionPayload,
   CastVotePayload,
   MyVote,
   PublicState,
   ResultsPayload,
 } from './types';
+
+let apiBasePromise: Promise<string> | null = null;
+
+/**
+ * GitHub Pages cannot run the API. The static build reads the current backend
+ * URL from a small JSON file at runtime, so moving the tunnel does not require
+ * rebuilding the frontend. Local/same-origin deployments use an empty base.
+ */
+async function loadApiBase(): Promise<string> {
+  if (!apiBasePromise) {
+    const configUrl = `${import.meta.env.BASE_URL}api-config.json?t=${Date.now()}`;
+    apiBasePromise = fetch(configUrl, { cache: 'no-store' })
+      .then(async (response) => {
+        if (!response.ok) return '';
+        const data = (await response.json()) as { apiBase?: unknown };
+        return typeof data?.apiBase === 'string' ? data.apiBase.trim().replace(/\/+$/, '') : '';
+      })
+      .catch(() => '');
+  }
+  return apiBasePromise;
+}
 
 export class ApiError extends Error {
   readonly status: number;
@@ -46,11 +71,17 @@ async function readError(response: Response): Promise<ApiError> {
 }
 
 async function request(path: string, init: RequestInit = {}): Promise<Response> {
+  const apiBase = await loadApiBase();
   const headers = new Headers(init.headers);
   if (!headers.has('Accept')) headers.set('Accept', 'application/json');
+  headers.set('X-Voter-Id', ensureVoterId());
   let response: Response;
   try {
-    response = await fetch(path, { credentials: 'same-origin', ...init, headers });
+    response = await fetch(`${apiBase}${path}`, {
+      credentials: apiBase ? 'include' : 'same-origin',
+      ...init,
+      headers,
+    });
   } catch {
     throw new ApiError(0, 'NETWORK_ERROR', '网络连接失败，请检查网络后重试。');
   }
@@ -73,6 +104,20 @@ function adminHeaders(token: string): Record<string, string> {
 
 export function getPublicState(): Promise<PublicState> {
   return requestJson<PublicState>('/api/state');
+}
+
+export function getBallotState(): Promise<BallotState> {
+  return requestJson<BallotState>('/api/ballot');
+}
+
+export function submitBallot(
+  payload: BallotSubmissionPayload,
+): Promise<{ ballot: BallotSubmission }> {
+  return requestJson<{ ballot: BallotSubmission }>('/api/ballot', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
 }
 
 export function castVote(payload: CastVotePayload): Promise<{ vote: MyVote }> {

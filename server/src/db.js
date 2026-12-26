@@ -96,6 +96,15 @@ export function getVotes(db) {
     .all();
 }
 
+export function getVotesForVoter(db, voterId) {
+  return db
+    .prepare(
+      `SELECT id, program_id, department_id, rating, counted, voter_id, created_at
+       FROM votes WHERE voter_id = ? ORDER BY created_at ASC, id ASC`,
+    )
+    .all(voterId);
+}
+
 export function getVoteForVoter(db, voterId, programId) {
   return db
     .prepare(
