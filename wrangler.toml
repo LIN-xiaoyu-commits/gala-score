@@ -1,0 +1,21 @@
+name = "gala-score"
+main = "cloudflare/src/index.js"
+compatibility_date = "2026-12-20"
+workers_dev = true
+
+[vars]
+EVENT_NAME = "2027 元旦晚会"
+EVENT_YEAR = "2027"
+
+[assets]
+directory = "./client/dist"
+binding = "ASSETS"
+run_worker_first = true
+
+[[durable_objects.bindings]]
+name = "GALA"
+class_name = "GalaRoom"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["GalaRoom"]

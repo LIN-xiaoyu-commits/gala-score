@@ -5,14 +5,15 @@ import PageError from '../components/PageError.vue';
 import PageLoading from '../components/PageLoading.vue';
 import QrPanel from '../components/QrPanel.vue';
 import ResultsBoard from '../components/ResultsBoard.vue';
-import { errorMessage, getPublicState } from '../api';
-import { usePolling } from '../composables/usePolling';
+import { errorMessage } from '../api';
+import { useLiveState } from '../composables/useLiveState';
 import { hasLatinTitle, pad2, setPageTitle } from '../format';
 import { appBaseUrl, isLocalAddress } from '../url';
-import type { PublicProgram, PublicState } from '../types';
+import type { PublicProgram } from '../types';
 
-const { data, error, loading, stale, refresh } = usePolling<PublicState>(getPublicState, {
-  interval: 2000,
+const { data, error, loading, stale, refresh } = useLiveState({
+  pollInterval: 2000,
+  fallbackPollInterval: 5000,
 });
 
 const currentProgram = computed<PublicProgram | null>(() => {

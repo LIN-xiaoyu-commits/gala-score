@@ -3,6 +3,11 @@
 client/dist
 .env
 .env.*
+.dev.vars
+.dev.vars.*
+.wrangler
+cloudflare
+wrangler.toml
 data
 tests
 docs

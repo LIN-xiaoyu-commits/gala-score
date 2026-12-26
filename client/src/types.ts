@@ -77,6 +77,7 @@ export interface PublicState {
   myVote: MyVote | null;
   results: ResultsPayload | null;
   publicUrl: string | null;
+  realtime: boolean;
   serverTime: string;
 }
 

@@ -146,6 +146,7 @@ export function createApp({ db, config }) {
       myVote,
       results: state.resultsRevealed ? state.results : null,
       publicUrl: config.publicUrl,
+      realtime: false,
       serverTime: new Date().toISOString(),
     };
   }

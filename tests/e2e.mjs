@@ -9,8 +9,12 @@ const ROOT = path.resolve(fileURLToPath(new URL('..', import.meta.url)));
 const OUT = path.join(ROOT, 'tests', '.output');
 const DB_PATH = path.join(OUT, 'e2e.db');
 const PORT = 8790;
-const BASE = `http://127.0.0.1:${PORT}`;
-const PASSWORD = 'E2eHost-2027!';
+const EXTERNAL_BASE = (process.env.E2E_BASE_URL || '').replace(/\/+$/, '');
+const EXTERNAL = Boolean(EXTERNAL_BASE);
+const BASE = EXTERNAL_BASE || `http://127.0.0.1:${PORT}`;
+const PASSWORD = process.env.E2E_ADMIN_PASSWORD || 'E2eHost-2027!';
+const QR_HOST = process.env.E2E_QR_HOST || 'gala.test';
+const QR_HOST_PATTERN = new RegExp(QR_HOST.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
 const EDGE_CANDIDATES = [
   process.env.E2E_BROWSER_PATH,
   'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe',
@@ -20,10 +24,12 @@ const EDGE_CANDIDATES = [
 ].filter(Boolean);
 
 mkdirSync(OUT, { recursive: true });
-for (const suffix of ['', '-wal', '-shm']) {
-  rmSync(`${DB_PATH}${suffix}`, { force: true });
+if (!EXTERNAL) {
+  for (const suffix of ['', '-wal', '-shm']) {
+    rmSync(`${DB_PATH}${suffix}`, { force: true });
+  }
+  assert.ok(existsSync(path.join(ROOT, 'client', 'dist', 'index.html')), 'Run `npm run build` first.');
 }
-assert.ok(existsSync(path.join(ROOT, 'client', 'dist', 'index.html')), 'Run `npm run build` first.');
 
 const logs = [];
 const errors = [];
@@ -42,26 +48,28 @@ function watch(page, label) {
   page.on('pageerror', (error) => errors.push(`[${label}] pageerror: ${error.message}`));
 }
 
-const server = spawn(process.execPath, [path.join(ROOT, 'server', 'src', 'index.js')], {
-  cwd: ROOT,
-  env: {
-    ...process.env,
-    NODE_ENV: 'production',
-    PORT: String(PORT),
-    HOST: '127.0.0.1',
-    ADMIN_PASSWORD: PASSWORD,
-    EVENT_NAME: '2027 元旦晚会',
-    EVENT_YEAR: '2027',
-    PUBLIC_URL: 'http://gala.test',
-    DATABASE_PATH: DB_PATH,
-  },
-  stdio: 'inherit',
-});
-
+let server = null;
 let serverExited = false;
-server.on('exit', () => {
-  serverExited = true;
-});
+if (!EXTERNAL) {
+  server = spawn(process.execPath, [path.join(ROOT, 'server', 'src', 'index.js')], {
+    cwd: ROOT,
+    env: {
+      ...process.env,
+      NODE_ENV: 'production',
+      PORT: String(PORT),
+      HOST: '127.0.0.1',
+      ADMIN_PASSWORD: PASSWORD,
+      EVENT_NAME: '2027 元旦晚会',
+      EVENT_YEAR: '2027',
+      PUBLIC_URL: 'http://gala.test',
+      DATABASE_PATH: DB_PATH,
+    },
+    stdio: 'inherit',
+  });
+  server.on('exit', () => {
+    serverExited = true;
+  });
+}
 
 async function waitForServer() {
   const deadline = Date.now() + 15_000;
@@ -245,12 +253,12 @@ async function run() {
   await host.locator('[data-program="jiangnan"]').getByRole('button', { name: '开始评分' }).click();
   await host.locator('[data-testid="close-current"]').waitFor();
   await waitForText(host.locator('.cue__title'), '江南');
-  assert.equal(await host.locator('.qr-card__url').innerText(), 'gala.test');
+  assert.equal(await host.locator('.qr-card__url').innerText(), QR_HOST);
   assert.equal(await host.locator('.cue__warn').count(), 0);
 
   await waitForText(stage.locator('.stage-title'), '江南');
-  assert.equal(await stage.locator('.qr-card__url').innerText(), 'gala.test');
-  assert.match(await stage.locator('.qr-card__frame img').getAttribute('alt'), /gala\.test/);
+  assert.equal(await stage.locator('.qr-card__url').innerText(), QR_HOST);
+  assert.match(await stage.locator('.qr-card__frame img').getAttribute('alt'), QR_HOST_PATTERN);
   assert.equal(await stage.locator('.qr-card__count-value').innerText(), '0');
   assert.equal(await stage.locator('.stage-qr__warn').count(), 0);
 
@@ -482,16 +490,18 @@ try {
   }
   if (browser) await browser.close().catch(() => {});
   if (adminApi) await adminApi.dispose().catch(() => {});
-  server.kill('SIGTERM');
-  await new Promise((resolve) => {
-    const timer = setTimeout(resolve, 1500);
-    server.once('exit', () => {
-      clearTimeout(timer);
-      resolve();
+  if (server) {
+    server.kill('SIGTERM');
+    await new Promise((resolve) => {
+      const timer = setTimeout(resolve, 1500);
+      server.once('exit', () => {
+        clearTimeout(timer);
+        resolve();
+      });
     });
-  });
-  for (const suffix of ['', '-wal', '-shm']) {
-    rmSync(`${DB_PATH}${suffix}`, { force: true });
+    for (const suffix of ['', '-wal', '-shm']) {
+      rmSync(`${DB_PATH}${suffix}`, { force: true });
+    }
   }
   process.exitCode = exitCode;
 }

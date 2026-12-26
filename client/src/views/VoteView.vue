@@ -8,16 +8,16 @@ import PageError from '../components/PageError.vue';
 import PageLoading from '../components/PageLoading.vue';
 import ProgramBill from '../components/ProgramBill.vue';
 import VoteReceipt from '../components/VoteReceipt.vue';
-import { ApiError, castVote, errorMessage, getPublicState } from '../api';
-import { usePolling } from '../composables/usePolling';
+import { ApiError, castVote, errorMessage } from '../api';
+import { useLiveState } from '../composables/useLiveState';
 import { hasLatinTitle, setPageTitle } from '../format';
 import { readDepartment, storeDepartment } from '../storage';
-import type { PublicState } from '../types';
 
 const router = useRouter();
 
-const { data, error, loading, stale, refresh } = usePolling<PublicState>(getPublicState, {
-  interval: 3000,
+const { data, error, loading, stale, refresh } = useLiveState({
+  pollInterval: 3000,
+  fallbackPollInterval: 8000,
 });
 
 const departmentId = ref<string | null>(readDepartment());

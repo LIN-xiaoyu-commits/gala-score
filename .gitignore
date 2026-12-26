@@ -11,3 +11,10 @@ tests/.output/
 *.log
 .DS_Store
 Thumbs.db
+.wrangler/
+.dev.vars
+.dev.vars.*
+!.dev.vars.example
+cloudflare/.wrangler/
+cloudflare/.dev.vars
+cloudflare/.dev.vars.*

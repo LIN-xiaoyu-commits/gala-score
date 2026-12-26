@@ -2,7 +2,7 @@
 
 给现场晚会用的多端评分站：观众扫码、选择部门、给正在表演的节目打分；主持人控台负责开始/结束评分、切换节目、公布结果；舞台大屏展示扫码入口；全部节目结束后按部门平均分排名。
 
-前端用 Vue 3 + TypeScript + Vite，后端用 Express + SQLite。项目自带 Dockerfile 和完整的本地测试，既可以先在本机预览，也可以部署到公网给现场手机扫码。
+前端用 Vue 3 + TypeScript + Vite。后端有两种实现：本机/自托管用 Express + SQLite，Cloudflare Workers 部署用同一个 Worker + SQLite-backed Durable Object。项目自带 Dockerfile、Wrangler 配置和完整的本地测试，既可以先在本机预览，也可以部署到公网给现场手机扫码。
 
 > 以下截图使用演示数据，实际活动数据以现场为准。
 
@@ -44,11 +44,11 @@
 - 舞台：`http://localhost:8787/stage`
 - 结果：`http://localhost:8787/results`
 
-主持人密码只写在 `.env` 的 `ADMIN_PASSWORD` 里，不会出现在前端代码或公开接口中。工作区里的 `.env` 已预填一个本地密码供调试，正式上线前请换成自己的强密码。
+主持人密码只写在 `.env` 的 `ADMIN_PASSWORD`（Node 后端）或 `.dev.vars` / Worker secret（Cloudflare 后端）里，不会出现在前端代码或公开接口中。工作区里的 `.env` 已预填一个本地密码供调试，正式上线前请换成自己的强密码。
 
 ## 现场怎么用
 
-1. 活动前部署好网站，确认观众入口可以用手机流量打开，并且 `.env` 里的 `PUBLIC_URL` 与线上域名一致（或直接用线上域名打开 `/stage`）。
+1. 活动前部署好网站，确认观众入口可以用手机流量打开。Node 后端建议让 `.env` 里的 `PUBLIC_URL` 与线上域名一致；Cloudflare Workers 默认用打开舞台页时的当前域名生成二维码，也可以显式设置 `PUBLIC_URL`。
 2. 投影电脑打开 `/stage`，全屏投出节目单或二维码。
 3. 主持人在自己手机或后台电脑打开 `/host` 并登录。
 4. 某个节目演完后，在“节目流程”里点该节目的“开始评分”。舞台大屏随即切换到当前节目和二维码，观众扫码、选部门、打分。
@@ -103,9 +103,46 @@ npm run dev
 
 ## 部署上线
 
-这个站点需要 Node 后端和可写的 SQLite 文件，**不能只放到 GitHub Pages 这种纯静态托管上**。GitHub 可以放源码；线上运行用 Docker 托管平台、自己的服务器或支持 Node 的平台。
+GitHub Pages 只能托管静态文件，这个评分站需要后端，**不能只靠 GitHub Pages**。线上运行有两种后端方案：Cloudflare Workers（仓库已包含，免费额度够一场晚会），或自己的 Node / Docker 环境。GitHub 可以继续作为源码仓库。
 
-### 方案一：Docker Compose（自己的服务器或支持 Compose 的平台）
+### 方案一：Cloudflare Workers（推荐，仓库已包含）
+
+`wrangler.toml` 和 `cloudflare/src/` 把同一套前端和 API 部署到 Cloudflare Workers：一个 Worker 同时提供静态资源、API 和 WebSocket；全部评分数据保存在一个 SQLite-backed Durable Object 中，不需要单独的数据库、磁盘或服务器。观众页、舞台页、结果页通过 `/api/ws` 实时接收状态变化，断线时自动退回 HTTP 轮询；主持人控台仍每 3 秒轮询一次。
+
+本地调试（默认端口 `8787`，如果本机 Node 服务也占用该端口，先停掉其中一个）：
+
+```powershell
+npm run build
+Copy-Item .dev.vars.example .dev.vars   # 填入 ADMIN_PASSWORD
+npm run cloudflare:dev
+```
+
+第一次部署到自己的 Cloudflare 账号：
+
+```powershell
+npm run build
+npx wrangler login
+npx wrangler secret put ADMIN_PASSWORD
+npx wrangler deploy
+```
+
+也可以不登录直接生成一个可在 60 分钟内认领的临时部署：
+
+```powershell
+npx wrangler deploy --temporary
+```
+
+Wrangler 会打印认领链接；在 60 分钟内打开并登录 Cloudflare 认领，部署和临时账号就会长期保留，否则会在认领期后删除。认领后可在 Cloudflare 后台绑定自定义域名。
+
+注意：
+
+- `ADMIN_PASSWORD` 应作为 Worker secret 保存；`EVENT_NAME`、`EVENT_YEAR` 写在 `wrangler.toml` 的 `[vars]` 里；`PUBLIC_URL` 可选，不设置时二维码使用打开 `/stage` 时的当前域名。
+- 免费版每天有 100,000 次 Worker 请求。本项目的公开页面常驻 WebSocket，不会持续轮询；按一场晚会的规模通常够用。如果预计人数很多、页面频繁刷新，建议升级 Workers Paid（约 $5/月起），或先在 Cloudflare 后台查看用量。
+- Durable Object 是单实例，正好符合单场活动；不要把同一场活动的数据分散到多个 Worker 或多个部署。
+- 部分中国大陆网络访问 `*.workers.dev` 可能不稳定。正式活动前一定要用现场手机流量实测；如果有自有域名，建议在 Cloudflare 绑定自定义域名。
+- Cloudflare 版的登录限流计数保存在 Durable Object 内存中，实例回收后会归零；主持人令牌仍为 12 小时有效。
+
+### 方案二：Docker Compose（自己的服务器或支持 Compose 的平台）
 
 1. 准备一个带公网 HTTPS 的服务器，把项目放上去，填好 `.env`，尤其是 `ADMIN_PASSWORD` 和 `PUBLIC_URL`（如 `https://gala.example.com`）。
 2. 运行：
@@ -119,7 +156,7 @@ npm run dev
 
 如果平台给的是自动注入的端口，`docker-compose.yml` 已经使用 `${PORT:-8787}` 映射，并让容器内部继续监听 `PORT`；默认 `PORT=8787`。
 
-### 方案二：Railway / Render / Zeabur 等托管平台
+### 方案三：Railway / Render / Zeabur 等托管平台
 
 把项目推到 GitHub 后，新建一个 Web Service / Docker 服务：
 
@@ -142,11 +179,11 @@ npm run dev
 - 扫码地址建议使用 HTTPS，Cookie 在 HTTPS 下也会自动带上 `Secure` 标记。
 - 免费实例可能会休眠或重新部署。活动当天请用不会自动休眠的方案，并避免在活动中途重新部署。
 - 这是一个单实例 SQLite 应用，不要同时启动多个副本写同一个数据库文件。
-- 本项目已带 `.github/workflows/ci.yml`，在 GitHub 上每次推送都会跑服务端测试和前端构建。
+- 本项目已带 `.github/workflows/ci.yml`，在 GitHub 上每次推送都会跑服务端测试、前端构建，以及一次 Worker dry-run 打包检查。
 
 ## 配置
 
-`.env`（可提交的示例是 `.env.example`，真实 `.env` 已被 `.gitignore` 忽略）：
+Node 后端读取 `.env`（可提交的示例是 `.env.example`，真实 `.env` 已被 `.gitignore` 忽略）：
 
 | 变量 | 默认值 | 说明 |
 | --- | --- | --- |
@@ -158,13 +195,15 @@ npm run dev
 | `PUBLIC_URL` | 空 | 二维码使用的公开地址，不含末尾斜杠 |
 | `DATABASE_PATH` | `./data/gala.db` | SQLite 文件位置；相对项目根目录，或绝对路径 |
 
+Cloudflare Workers 版支持 `EVENT_NAME`、`EVENT_YEAR`、`PUBLIC_URL` 和 `ADMIN_PASSWORD`（Worker secret）；配置写在 `wrangler.toml` 的 `[vars]` / secret，本地开发读取 `.dev.vars`。`PORT`、`HOST`、`DATABASE_PATH` 仅用于 Node 后端。
+
 安全相关：
 
 - 主持人登录后拿到 12 小时有效的签名令牌，保存在 `sessionStorage`；关闭浏览器标签页或令牌过期后需要重新输入密码。
 - 登录连续失败 8 次后，同一 IP 会被限流 10 分钟。
 - 页面启用了 CSP、`X-Content-Type-Options`、`X-Frame-Options` 等基础安全响应头。
 - 观众只会看到当前节目的参与人数和自己那一票；未公布前公开接口不返回各节目/部门的平均分。
-- SQLite 文件 `data/gala.db` 和配套的 `-wal` / `-shm` 文件是全部评分数据。活动前建议先做一次导出/备份演练。
+- Node 版的 SQLite 文件 `data/gala.db` 和配套的 `-wal` / `-shm` 文件是全部评分数据；Cloudflare 版的数据在 Durable Object 存储中，没有本地数据库文件。两种后端都可以用控台导出 CSV，活动前建议先做一次导出/备份演练。
 
 ## 修改节目与文案
 
@@ -220,6 +259,19 @@ npm run test:e2e
 
 它会先构建前端，然后启动一个独立的测试服务（端口 `8790`，使用临时数据库，不碰 `data/gala.db`），用本机 Edge 或 Chrome 跑完整流程：手机登录、同部门票、有效票、回执、关闭/切换节目、全流程评分、公布/撤回、结果页、CSV 下载、重置。需要本机装有 Edge 或 Chrome；也可以用 `E2E_BROWSER_PATH` 指定浏览器路径。
 
+同一套 E2E 也可以针对正在运行的 Worker（本地 `wrangler dev` 或已经部署的 Workers）跑，会真实走 WebSocket。测试会修改状态并在最后重置数据，**只可以对测试站点或活动前的空站点使用，不要对已经收集了现场数据的站点运行**：
+
+```powershell
+npm run build
+npx wrangler dev --port 8793    # 另开一个终端
+$env:E2E_BASE_URL='http://127.0.0.1:8793'
+$env:E2E_ADMIN_PASSWORD='与 .dev.vars 里的 ADMIN_PASSWORD 一致'
+$env:E2E_QR_HOST='gala.test'
+node tests/e2e.mjs
+```
+
+对本地 Worker 跑时，需要在 `.dev.vars` 里加一行 `PUBLIC_URL=http://gala.test`；否则本机地址会触发“手机扫不了”的提示，和 E2E 的断言不一致。对线上部署跑时，把 `E2E_BASE_URL` 换成线上地址、`E2E_QR_HOST` 换成线上域名的主机部分，并设置 `E2E_ADMIN_PASSWORD`。
+
 开发过程中还使用 axe-core 对登录、评分、回执、舞台大屏、主持人控台和结果页做过 WCAG A / AA 自动检查，均未发现违规项。
 
 ## 项目结构
@@ -230,7 +282,7 @@ gala-score/
 │  ├─ src/
 │  │  ├─ views/                VoteView / HostView / StageView / ResultsView
 │  │  ├─ components/           AudienceLogin、VoteReceipt、QrPanel、ResultsBoard 等
-│  │  ├─ composables/          轮询、状态
+│  │  ├─ composables/          实时状态（WebSocket + 轮询回退）
 │  │  ├─ styles/               设计变量、基础样式、字体声明
 │  │  └─ assets/fonts/         自托管字体子集（Noto Serif/Sans SC、Bodoni Moda）
 │  └─ public/                  favicon
@@ -243,17 +295,26 @@ gala-score/
 │  │  ├─ db.js                 SQLite 表结构与状态
 │  │  └─ index.js              启动入口
 │  └─ test/                    Vitest 服务端测试
+├─ cloudflare/src/             Cloudflare Worker 后端（复用 server/src 的节目与评分规则）
+│  ├─ index.js                 静态资源、API 路由、安全响应头
+│  ├─ room.js                  Durable Object：状态、投票、WebSocket 推送、导出
+│  ├─ auth.js                  Web Crypto 密码/令牌/登录限流
+│  └─ http.js                  JSON/CSV/错误响应辅助
 ├─ tests/e2e.mjs               Playwright 浏览器端到端测试
 ├─ scripts/build-fonts.py      字体子集裁剪脚本
 ├─ docs/screenshots/           README 截图
 ├─ Dockerfile / docker-compose.yml
+├─ wrangler.toml               Cloudflare Workers / Durable Object 配置
 ├─ .github/workflows/ci.yml
-└─ .env.example
+├─ .env.example
+└─ .dev.vars.example
 ```
 
 ## 实现说明
 
-- 页面使用轮询保持同步：观众页 3 秒、舞台页 2 秒、结果页 3 秒、控台 3 秒；页面隐藏时暂停，回到前台立即刷新。
+- 同步分两种模式：Node 后端没有 WebSocket，观众页 3 秒、舞台页 2 秒、结果页 3 秒、控台 3 秒轮询；Cloudflare Worker 的 `/api/state` 会返回 `realtime: true`，公开页面改为常驻一条 `/api/ws` WebSocket，状态一变由 Durable Object 直接推送。WebSocket 断开时自动退回较慢的 HTTP 轮询并重连；页面回到前台时会立即刷新或请求一次当前状态。主持人控台在两种后端下都保持 3 秒轮询。
+- Cloudflare 版把同一份公开状态推给所有 WebSocket 连接，不在推送里携带个人 `myVote`；观众的 `myVote` 来自初始 HTTP 状态，并只在当前节目不变时本地保留，节目切换后自动清空。这样 100 个连接也只序列化一份公共状态。
+- Cloudflare Worker 直接复用 `server/src/scoring.js` 和 `server/src/event.js`，评分规则和节目配置没有第二份实现；两个后端各自有独立的状态存储，不能互相切换同一批数据。
 - 没有引入 UI 组件库或图表库。视觉语言是深松墨、米纸、朱砂印章的节目单/选票系统：节目单、评分格、回执、结果纸张都是手写 CSS，避免大圆角卡片和通用 SaaS 模板感。
 - 字体全部本地自托管，生产环境不依赖 Google Fonts 或任何 CDN；中文主字体使用 Noto Serif SC / Noto Sans SC，年份和分数使用 Bodoni Moda。
 - 二维码在浏览器本地用 `qrcode` 生成；观众扫描后不需要任何第三方服务。
@@ -263,7 +324,8 @@ gala-score/
 ## 已知边界
 
 - 没有接入真实身份系统；“同部门”由观众自己选择，清理 Cookie 后可以再次投票。这是为了保证现场扫码的顺畅，同时满足“同部门票不计入”的规则。更高安全要求请接统一身份认证。
-- 单场活动、单实例部署；不面向同时举办多场活动或多个租户。
+- 单场活动：Node 版是单实例 SQLite，Cloudflare 版是单个 Durable Object；不面向同时举办多场活动或多个租户，两种后端的状态也不互通。
+- Cloudflare 版的实时推送依赖 WebSocket；受限网络下会退回较慢的轮询。`*.workers.dev` 在中国大陆的访问情况需要在活动前用现场手机流量实测，必要时绑定自定义域名。
 - 页面不提供在线上修改节目单或部门的功能；活动前编辑 `server/src/event.js` 即可。
 - 舞台大屏适合 16:9 投影，已针对 1920×1080、1600×900、1366×768 和 1280×720 调整结果页排版；其他比例可能需要在浏览器里缩放。
 - 主持人密码只有一个，没有多账号/操作审计日志；适合小型晚会。

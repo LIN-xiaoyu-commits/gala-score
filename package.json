@@ -20,10 +20,14 @@
     "serve": "npm run build && npm start",
     "test": "npm run test -w server",
     "test:e2e": "npm run build && node tests/e2e.mjs",
+    "cloudflare:dev": "npm run build && wrangler dev",
+    "cloudflare:deploy": "npm run build && wrangler deploy",
+    "cloudflare:deploy:temporary": "npm run build && wrangler deploy --temporary",
     "fonts": "python scripts/build-fonts.py"
   },
   "devDependencies": {
     "concurrently": "^10.1.0",
-    "playwright-core": "^1.66.1"
+    "playwright-core": "^1.66.1",
+    "wrangler": "^4.177.0"
   }
 }

@@ -4,13 +4,13 @@ import BrandMark from '../components/BrandMark.vue';
 import PageError from '../components/PageError.vue';
 import PageLoading from '../components/PageLoading.vue';
 import ResultsBoard from '../components/ResultsBoard.vue';
-import { errorMessage, getPublicState } from '../api';
-import { usePolling } from '../composables/usePolling';
+import { errorMessage } from '../api';
+import { useLiveState } from '../composables/useLiveState';
 import { setPageTitle } from '../format';
-import type { PublicState } from '../types';
 
-const { data, error, loading, stale, refresh } = usePolling<PublicState>(getPublicState, {
-  interval: 3000,
+const { data, error, loading, stale, refresh } = useLiveState({
+  pollInterval: 3000,
+  fallbackPollInterval: 8000,
 });
 
 watch(
